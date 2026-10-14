@@ -1,0 +1,12 @@
+__pycache__/
+build/
+release/
+.qa/
+.qa_tools/
+tests/qa_*/
+tests/tmp*/
+logs/
+.nicegui/
+pit_settings.json
+*.db-wal
+*.db-shm
