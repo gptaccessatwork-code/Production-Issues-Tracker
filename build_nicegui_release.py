@@ -29,6 +29,7 @@ def main():
     shutil.copytree(staging/'PIT Server',folder)
     shutil.copy2(RELEASE/'backup'/'PIT Backup.exe',folder)
     for filename in ['Start PIT.cmd','Set Admin Password.cmd','Back Up Now.cmd','Install PIT Tasks.ps1',
+                     'Import PIT Update.cmd','PIT Release Tools.ps1',
                      'README-NiceGUI.md','pit_server.py','production_issues_db_backup.py',
                      'requirements-nicegui.txt','build_nicegui_release.py','logo.png']:
         shutil.copy2(ROOT/filename,folder)

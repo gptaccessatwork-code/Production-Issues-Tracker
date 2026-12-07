@@ -33,10 +33,10 @@ def load_settings():
     return data
 
 
-def save_password(password):
+def save_password(password, *, default_host="0.0.0.0"):
     data = json.loads(SETTINGS_PATH.read_text(encoding='utf-8')) if SETTINGS_PATH.exists() else {}
     data['admin'] = password_record(password)
-    data.setdefault('host', '0.0.0.0')
+    data.setdefault('host', default_host)
     data.setdefault('port', 8080)
     data.setdefault('session_secret', secrets.token_urlsafe(48))
     temp = SETTINGS_PATH.with_suffix('.tmp')

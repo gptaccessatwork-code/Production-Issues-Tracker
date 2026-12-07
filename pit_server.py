@@ -6,7 +6,6 @@ import logging
 import os
 from logging.handlers import RotatingFileHandler
 from multiprocessing import freeze_support
-import sqlite3
 import sys
 from nicegui_pit.paths import APP_DIR, DB_PATH
 from nicegui_pit.security import load_settings, save_password
@@ -14,8 +13,10 @@ from nicegui_pit.security import load_settings, save_password
 
 def main():
     parser = argparse.ArgumentParser(description='AMAT Production Issue Tracker server')
-    parser.add_argument('--set-admin-password', action='store_true')
-    parser.add_argument('--init-db', action='store_true', help='Explicitly create an empty database for a new installation')
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument('--set-admin-password', action='store_true')
+    action.add_argument('--init-db', action='store_true', help='Create an empty database for a new installation')
+    action.add_argument('--init-sample-db', action='store_true', help='Create a database with synthetic sample issues')
     parser.add_argument('--port', type=int)
     parser.add_argument('--host')
     args = parser.parse_args()
@@ -28,16 +29,20 @@ def main():
         confirmation = getpass.getpass('Confirm admin password: ')
         if password != confirmation:
             raise ValueError('Passwords do not match. Nothing was changed.')
-        save_password(password)
+        save_password(password, default_host=args.host or '0.0.0.0')
         print('Admin password saved. Restart PIT Server if it is running.')
         return
-    if args.init_db:
-        if DB_PATH.exists():
-            raise FileExistsError('A database already exists. It will not be overwritten.')
-        sqlite3.connect(DB_PATH).close()
+    if args.init_db or args.init_sample_db:
         from nicegui_pit import core
-        core.init_db()
-        print('Created an empty production_issues.db beside the app.')
+        DB_PATH.touch(exist_ok=False)
+        try:
+            core.init_db()
+            if args.init_sample_db:
+                core.seed_sample_issues()
+        except Exception:
+            DB_PATH.unlink()
+            raise
+        print('Created production_issues.db beside the app.')
         return
     settings = load_settings()
     if not DB_PATH.is_file():

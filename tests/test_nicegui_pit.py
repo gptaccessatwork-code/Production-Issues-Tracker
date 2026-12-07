@@ -1,3 +1,4 @@
+import datetime
 import io
 from contextlib import closing
 import json
@@ -72,9 +73,66 @@ class MigrationTests(unittest.TestCase):
         for customer in [False,True]:
             stream = io.BytesIO()
             core.export_excel(core.fetch_issues(),core.fetch_issues(tracker_type='Material'),stream,customer)
-            sheet = openpyxl.load_workbook(io.BytesIO(stream.getvalue())).active
+            workbook = openpyxl.load_workbook(stream)
+            self.assertEqual(workbook.sheetnames, ['Production Issues'])
+            sheet = workbook.active
             self.assertEqual(sheet['A1'].value,'ENGINEERING ISSUES LOG')
             self.assertEqual(sheet.max_column,7 if customer else 14)
+
+    def test_customer_sps_trend_includes_all_statuses_and_spans_years(self):
+        class ReportDate(datetime.date):
+            @classmethod
+            def today(cls):
+                return cls(2027, 1, 14)
+
+        with security.authorized(self.session):
+            for date, family, sps, tracker, status in [
+                ('2026-10-31', 'FEP', 'old', 'Engineering', 'Open'),
+                ('2026-11-01', 'FEP', '123', 'Engineering', 'Closed'),
+                ('2026-11-02', 'FEP', '123', 'Engineering', 'Open'),
+                ('2026-12-01', 'DDP', '', 'Engineering', 'Open'),
+                ('2026-12-15', 'EPI', 'closed-sps', 'Engineering', 'Closed'),
+                ('2026-12-31', 'FEP', '456', 'Material', 'Clarification'),
+                ('2027-01-14 09:30:00', 'DDP', '789', 'Engineering', 'Open'),
+                ('2027-01-15', 'DDP', 'future', 'Engineering', 'Open'),
+            ]:
+                row_id = core.insert_issue(date, 'SYS', family, 'BOM Error', 'Example', sps, '', tracker)
+                core.update_issue(row_id, date, 'SYS', family, 'BOM Error', 'Example', sps, '', status,
+                                  '', '', '', '', '', '', tracker)
+        stream = io.BytesIO()
+        open_issues = core.fetch_issues(status_f='Open')
+        with patch.object(core.datetime, 'date', ReportDate):
+            core.export_excel(open_issues, [], stream, True, 'Engineering', include_sps_trend=True)
+        workbook = openpyxl.load_workbook(stream)
+        self.assertEqual(workbook.sheetnames, ['Production Issues', 'Dashboard'])
+        self.assertNotIn('closed-sps', [cell.value for cell in workbook.active['F']])
+        sheet = workbook['Dashboard']
+        self.assertEqual(sheet['A1'].value, 'Ichor SPS - 3-month trend')
+        self.assertIn('Jan 2027', sheet['A3'].value)
+        self.assertIsNone(sheet['M3'].value)
+        self.assertEqual(sheet['M35'].value, 'Both')
+        self.assertEqual(sheet['I39'].value, 'January is month-to-date.')
+        self.assertIsNone(sheet['A41'].value)
+        self.assertEqual(sheet['M5'].value, 'JANUARY MTD')
+        self.assertEqual(sheet['I27'].font.name, 'Verdana')
+        self.assertEqual(sheet['I27'].font.size, 10)
+        self.assertEqual(sheet['A6'].data_type, 'f')
+        self.assertEqual(sheet['J34'].number_format, '0.0%')
+        self.assertEqual(len(sheet.conditional_formatting), 1)
+        self.assertEqual(len(sheet.data_validations.dataValidation), 1)
+
+        monthly, by_family, issue_mix = sheet._charts
+        self.assertEqual([chart.type for chart in sheet._charts], ['col', 'col', 'bar'])
+        self.assertEqual([point.v for point in monthly.series[0].cat.strRef.strCache.pt],
+                         ['Nov 2026', 'Dec 2026', 'Jan 2027 MTD'])
+        self.assertEqual([point.v for point in monthly.series[0].val.numRef.numCache.pt], [1, 2, 1])
+        self.assertEqual([point.v for point in by_family.series[0].cat.strRef.strCache.pt], sorted(core.FAMILIES))
+        self.assertEqual(len(issue_mix.series[0].cat.strRef.strCache.pt), len(core.ISSUE_TYPES))
+        self.assertEqual([point.v for point in issue_mix.series[0].val.numRef.numCache.pt], [4, 0, 0, 0, 0, 0, 0])
+
+        stream = io.BytesIO()
+        core.export_excel([], [], stream, include_sps_trend=True)
+        self.assertEqual(openpyxl.load_workbook(stream).sheetnames, ['Production Issues'])
 
     def test_expired_and_other_sessions_cannot_write(self):
         other = security.AdminSession()

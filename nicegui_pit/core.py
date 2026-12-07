@@ -10,6 +10,7 @@ import openpyxl
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
+from .dashboard import add_sps_dashboard
 from .paths import APP_DIR
 from .security import admin_write, require_admin
 _HERE = str(APP_DIR)
@@ -578,7 +579,57 @@ def _auto_row_height(text, col_width_chars, base_pt=13, min_pt=18, padding=4):
     return max(min_pt, lines * base_pt + padding)
 
 
-def export_excel(engineering_rows, material_rows, filepath, customer_mode=False, export_scope="Both"):
+def _fetch_sps_trend(start, through):
+    # The trend covers all statuses and both trackers independently of the issue log filters.
+    with _db() as conn:
+        rows = conn.execute("""
+            SELECT tracker_type, strftime('%Y-%m', date_reported),
+                   COALESCE(NULLIF(TRIM(product_family), ''), 'Unspecified'),
+                   COALESCE(NULLIF(TRIM(issue_type), ''), 'Unspecified'),
+                   COUNT(DISTINCT TRIM(sps_number))
+            FROM issues
+            WHERE date(date_reported) BETWEEN ? AND ?
+                  AND tracker_type IN (?, ?) AND TRIM(sps_number) <> ''
+            GROUP BY 1, 2, 3, 4
+        """, (start.isoformat(), through.isoformat(), *TRACKER_TYPES)).fetchall()
+    counts = {tracker: {} for tracker in TRACKER_TYPES}
+    for tracker, month, family, issue_type, count in rows:
+        counts[tracker][month, family, issue_type] = count
+    return counts
+
+
+def _recent_sps_months(today):
+    current_month = today.replace(day=1)
+    previous_month = (current_month - datetime.timedelta(days=1)).replace(day=1)
+    first_month = (previous_month - datetime.timedelta(days=1)).replace(day=1)
+    return [first_month, previous_month, current_month]
+
+
+def seed_sample_issues():
+    months = _recent_sps_months(datetime.date.today())
+    samples = [
+        (0, "DDP", "BOM Error", "Closed", "Engineering"),
+        (0, "DDP", "Document Error", "Open", "Engineering"),
+        (1, "EPI", "Design Error", "Clarification", "Engineering"),
+        (1, "EPI", "Document Discrepancy", "Closed", "Engineering"),
+        (2, "ETCH", "Missing Document", "Closed", "Engineering"),
+        (2, "FEP", "BOM Error", "Open", "Engineering"),
+        (0, "FEP", "Request for Deviation", "Closed", "Material"),
+        (1, "DDP", "Request for Deviation", "Open", "Material"),
+        (2, "MDP", "Others", "Clarification", "Material"),
+    ]
+    with _db() as conn:
+        conn.executemany("""
+            INSERT INTO issues (date_reported, system_number, product_family, issue_type, issue_desc,
+                                sps_number, status, tracker_type)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """, [(months[month].isoformat(), f"SAMPLE-{i:02}", family, category, "Sample issue",
+               f"SAMPLE-SPS-{i:02}", status, tracker)
+              for i, (month, family, category, status, tracker) in enumerate(samples, 1)])
+
+
+def export_excel(engineering_rows, material_rows, filepath, customer_mode=False, export_scope="Both",
+                 include_sps_trend=False):
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Production Issues"
@@ -683,6 +734,11 @@ def export_excel(engineering_rows, material_rows, filepath, customer_mode=False,
         current_row += 2
         current_row = write_block(material_rows, "MATERIAL ISSUES LOG", current_row)
 
+    if customer_mode and include_sps_trend:
+        today = datetime.date.today()
+        months = _recent_sps_months(today)
+        counts = _fetch_sps_trend(months[0], today)
+        add_sps_dashboard(wb, months, today, counts, FAMILIES, ISSUE_TYPES)
     wb.save(filepath)
 
 

@@ -4,7 +4,17 @@ This is a 64-bit Windows application host. Python is bundled; the other PC does
 not need Python installed. Keep the entire extracted folder together, including
 `_internal`. Users connect with a browser; they do not run the EXE themselves.
 
-## First setup on the host PC
+## Run the portable release
+
+Extract **PIT-NiceGUI-Windows.zip** to a local folder and run **Start PIT.cmd**.
+If you want to use existing data, put a PIT database named **production_issues.db**
+beside the launcher first. When the folder has no database, the launcher offers
+to create sample SPS records with Open, Closed and Clarification statuses. On
+first launch, set an admin password and open **http://127.0.0.1:8080**. Each
+extracted folder has its own database and settings. Use a separate folder and
+a database snapshot when testing changes before a live update.
+
+## First setup for LAN hosting
 
 1. Copy/extract the whole distribution to a permanent local folder, for example
    `C:\Apps\PIT`. Avoid a shared/network folder for the live SQLite database.
@@ -31,13 +41,18 @@ not need Python installed. Keep the entire extracted folder together, including
    WAL transactions. Check that the hosting account can write to this exact path,
    and that OneDrive is signed in there if you want the files synced to the cloud.
 
-## Daily backup and unattended hosting
+## Update an existing PIT installation
 
-When updating an existing installation, stop the PIT server and its scheduled
-server task, then replace the application files with this release. Keep your
-existing `production_issues.db` and `pit_settings.json` in place; neither is
-included in the zip. Restart the server afterward. Your password and database do
-not need to be set up again.
+Copy the same release ZIP you tested to the host, then extract it to a separate
+folder. Stop the live PIT server, including the **PIT Server** task if it runs
+through Task Scheduler, and wait for any PIT backup in progress to finish.
+Run **Import PIT Update.cmd** from the extracted release. Select the original
+ZIP and the existing PIT installation folder, then restart PIT as usual. The
+import saves the previous application files in a `.pit-previous-*` folder and
+leaves the database and settings in place. To reinstall a previous release,
+select its original release ZIP.
+
+## Daily backup and unattended hosting
 
 The backup EXE performs one backup and exits. Use the included scheduled-task
 installer on the **host PC**, from PowerShell in the extracted folder:
@@ -90,6 +105,12 @@ Browser workflows use download/upload instead of opening Excel directly on a
 visitor's PC: download the bulk template, fill and save it, upload it, then confirm
 Import. Export downloads the same workbook format. Exports use the active
 workspace's filters, as in the desktop version; text search only affects the table.
+Set Status to **All** for a customer issue log that includes all statuses.
+When exporting a customer report, choose **Yes** to add a **Dashboard**
+worksheet. It counts distinct SPS numbers by tracker, month, product family,
+and issue type across all statuses. It covers the current month through today
+and the previous two months. Use the tracker selector in the dashboard to
+view Engineering, Material, or both.
 
 To change/reset the admin password, run **Set Admin Password.cmd** on the host and
 restart the server. Protect access to the host folder: someone who can replace

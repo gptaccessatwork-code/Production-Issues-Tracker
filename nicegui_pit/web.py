@@ -27,22 +27,39 @@ def notify_error(exc):
         ui.notify(f'Operation failed: {exc}', type='negative', timeout=10000)
 
 
-async def copy_text(text):
-    # The fallback supports browsers visiting the server over an ordinary LAN URL.
-    success = await ui.run_javascript('''(async () => {
-        const text = TEXT_VALUE;
+COPY_TO_CLIPBOARD = '''async (text, field) => {
         if (navigator.clipboard && window.isSecureContext) {
             try { await navigator.clipboard.writeText(text); return true; } catch (_) {}
         }
         const previous = document.activeElement;
-        const field = document.createElement('textarea');
-        field.value = text; field.style.position = 'fixed'; field.style.opacity = '0';
-        document.body.appendChild(field); field.focus(); field.select();
-        const copied = document.execCommand('copy'); field.remove();
-        if (previous) previous.focus(); return copied;
-    })()'''.replace('TEXT_VALUE', json.dumps(str(text))))
+        const temporary = !field;
+        if (temporary) {
+            field = document.createElement('textarea');
+            field.value = text;
+            field.style.position = 'fixed';
+            field.style.opacity = '0';
+            (previous?.closest('.q-dialog') || document.body).appendChild(field);
+        }
+        field.focus({preventScroll: true});
+        field.select();
+        let copied = false;
+        try { copied = document.execCommand('copy'); } catch (_) {}
+        if (temporary) field.remove();
+        if (copied || temporary) previous?.focus({preventScroll: true});
+        return copied;
+    }'''
+
+
+def clipboard_result(success, *, confirm=False):
     if not success:
         ui.notify('Clipboard access was blocked. Select the text and press Ctrl+C.', type='warning')
+    elif confirm:
+        ui.notify('Copied to clipboard.', type='positive')
+
+
+async def copy_text(text):
+    success = await ui.run_javascript(f'({COPY_TO_CLIPBOARD})({json.dumps(str(text))})')
+    clipboard_result(success)
 
 
 class Workspace:
@@ -359,10 +376,12 @@ class TrackerPage:
         with ui.dialog() as dialog, ui.card().classes('w-[640px] max-w-full'):
             for title, text in texts:
                 ui.label(title).classes('font-bold')
-                ui.textarea(value=text).props('readonly outlined autogrow').classes('w-full')
-                async def copy(_, content=text):
-                    await copy_text(content)
-                button('Copy', copy)
+                field = ui.textarea(value=text).props('readonly outlined autogrow').classes('w-full')
+                button('Copy', None).on('click', lambda e: clipboard_result(e.args, confirm=True), js_handler=f'''async () => {{
+                    const element = getHtmlElement({field.id});
+                    const field = element instanceof HTMLTextAreaElement ? element : element?.querySelector('textarea');
+                    emit(field ? await ({COPY_TO_CLIPBOARD})(field.value, field) : false);
+                }}''')
             button('Close', dialog.close)
         dialog.open()
 
@@ -391,15 +410,22 @@ class TrackerPage:
             ui.label('Select Export Scope').classes('text-lg font-bold')
             scope = ui.radio({'Engineering':'Engineering Issues Only', 'Material':'Material Issues Only', 'Both':'Both Engineering and Material Issues'}, value='Both')
             customer = ui.checkbox('Customer Report (no internal fields)', value=False)
-            customer.set_visibility(workspace.filters[0].value == 'Open')
+            with ui.column().classes('gap-1') as trend_prompt:
+                ui.label('Add a three-month SPS dashboard across all statuses?')
+                include_dashboard = ui.radio(['Yes', 'No'], value='No').props('inline')
+            trend_prompt.bind_visibility_from(customer, 'value')
+
             async def download():
                 try:
+                    export_scope = scope.value
+                    customer_mode = customer.value
+                    add_trend = customer_mode and include_dashboard.value == 'Yes'
                     output = io.BytesIO()
-                    engineering = workspace.query('Engineering') if scope.value in ('Both','Engineering') else []
-                    material = workspace.query('Material') if scope.value in ('Both','Material') else []
-                    await run.io_bound(core.export_excel, engineering, material, output, customer.value, scope.value)
-                    suffix = '_Customer' if customer.value else ''
-                    ui.download.content(output.getvalue(), f'AMAT_Issues_{scope.value}{suffix}_{datetime.date.today()}.xlsx')
+                    engineering = workspace.query('Engineering') if export_scope in ('Both','Engineering') else []
+                    material = workspace.query('Material') if export_scope in ('Both','Material') else []
+                    await run.io_bound(core.export_excel, engineering, material, output, customer_mode, export_scope, add_trend)
+                    suffix = '_Customer' if customer_mode else ''
+                    ui.download.content(output.getvalue(), f'AMAT_Issues_{export_scope}{suffix}_{datetime.date.today()}.xlsx')
                     dialog.close()
                 except Exception as exc:
                     notify_error(exc)
